@@ -189,11 +189,14 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
   const [reassignModalError, setReassignModalError] = useState<string | null>(null);
   const [isSubmittingReassign, setIsSubmittingReassign] = useState<boolean>(false);
 
-  // Leaderboard Ranking Timeframe ('daily' | 'weekly' | 'monthly')
-  const [rankingTimeframe, setRankingTimeframe] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
+  // Leaderboard Ranking Timeframe ('daily' | 'weekly' | 'monthly' | 'ytd')
+  const [rankingTimeframe, setRankingTimeframe] = useState<
+    'daily' | 'weekly' | 'monthly' | 'ytd'
+  >('monthly');
 
-  // Daily & Weekly Ranking Report Modal State
+  // Daily, Weekly, MTD & YTD Ranking Report Modal State
   const [isRankingReportOpen, setIsRankingReportOpen] = useState<boolean>(false);
+  const [reportModalTab, setReportModalTab] = useState<'daily' | 'weekly' | 'mtd' | 'ytd'>('mtd');
 
   // Avatar Selection Modal State
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState<boolean>(false);
@@ -202,6 +205,11 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
   const handleOpenAvatarModal = (staff: StaffMemberRecord) => {
     setAvatarModalStaff(staff);
     setIsAvatarModalOpen(true);
+  };
+
+  const handleOpenReportModal = (tab: 'daily' | 'weekly' | 'mtd' | 'ytd') => {
+    setReportModalTab(tab);
+    setIsRankingReportOpen(true);
   };
 
   // Leaderboard Sorting & Expanded Row
@@ -644,8 +652,9 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
 
   // Active week range meta for weekly ranking & reports
   const weekRange = getWeekRangeMeta(selectedDateIso);
+  const currentYearStr = selectedDateIso.slice(0, 4);
 
-  // Compute daily, weekly, and monthly APPROVED counts for each staff member
+  // Compute daily, weekly, monthly, and YTD APPROVED counts for each staff member
   const computedStaff = staffRecords.map((staff) => {
     const monthApproved = staff.entries.filter(
       (e) => e.dateIso.startsWith(selectedMonthKey) && e.status === 'approved'
@@ -659,17 +668,23 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
     const weekApproved = staff.entries.filter(
       (e) => weekRange.days.includes(e.dateIso) && e.status === 'approved'
     );
+    const yearApproved = staff.entries.filter(
+      (e) => e.dateIso.startsWith(currentYearStr) && e.status === 'approved'
+    );
 
     const weeklyGoal = Math.max(
       1,
       Math.round(staff.monthlyGoal / 4) || (staff.dailyGoal || 2) * 6
     );
+    const annualGoal = staff.monthlyGoal * 12;
 
     const timeframeApprovedCount =
       rankingTimeframe === 'daily'
         ? dayApproved.length
         : rankingTimeframe === 'weekly'
         ? weekApproved.length
+        : rankingTimeframe === 'ytd'
+        ? yearApproved.length
         : monthApproved.length;
 
     const timeframeGoal =
@@ -677,6 +692,8 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
         ? (staff.dailyGoal || 2)
         : rankingTimeframe === 'weekly'
         ? weeklyGoal
+        : rankingTimeframe === 'ytd'
+        ? annualGoal
         : staff.monthlyGoal;
 
     const attainmentPct = Math.round((timeframeApprovedCount / (timeframeGoal || 1)) * 100);
@@ -698,7 +715,9 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
       monthPendingCount: monthPending.length,
       dayApprovedCount: dayApproved.length,
       weekApprovedCount: weekApproved.length,
+      yearApprovedCount: yearApproved.length,
       weeklyGoal,
+      annualGoal,
       timeframeApprovedCount,
       timeframeGoal,
       attainmentPct,
@@ -707,7 +726,7 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
     };
   });
 
-  // Top 3 Leaderboard Champions dynamically sorted by the active ranking timeframe (Daily, Weekly, or Monthly)
+  // Top 3 Leaderboard Champions dynamically sorted by the active ranking timeframe (Daily, Weekly, Monthly, or YTD)
   const topThreeChampions = [...computedStaff]
     .sort((a, b) => {
       if (b.timeframeApprovedCount !== a.timeframeApprovedCount) {
@@ -1961,6 +1980,8 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
                   ? `Daily View · ${selectedDateIso}`
                   : rankingTimeframe === 'weekly'
                   ? `Weekly View · ${weekRange.shortLabel} (${weekRange.label})`
+                  : rankingTimeframe === 'ytd'
+                  ? `Year-To-Date View · ${currentYearStr} Overall Annual Standings`
                   : `Monthly View · ${selectedMonthLabel}`}
               </span>
             </div>
@@ -1971,14 +1992,24 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 no-print">
-            {/* Dedicated Daily & Weekly Ranking Report Modal Trigger */}
+            {/* Dedicated Daily, Weekly, MTD & YTD Ranking Report Modal Trigger */}
             <button
               type="button"
-              onClick={() => setIsRankingReportOpen(true)}
+              onClick={() =>
+                handleOpenReportModal(
+                  rankingTimeframe === 'ytd'
+                    ? 'ytd'
+                    : rankingTimeframe === 'weekly'
+                    ? 'weekly'
+                    : rankingTimeframe === 'daily'
+                    ? 'daily'
+                    : 'mtd'
+                )
+              }
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 rounded-xl shadow-xs hover:shadow-md transition-all cursor-pointer border border-amber-300"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Daily &amp; Weekly Ranking Report</span>
+              <span>Daily, Weekly, MTD &amp; YTD Report</span>
               <span className="w-2 h-2 rounded-full bg-slate-950 animate-pulse ml-0.5" />
             </button>
 
@@ -2020,6 +2051,18 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
                 <Award className="w-3.5 h-3.5 text-indigo-600" />
                 <span>Monthly</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setRankingTimeframe('ytd')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
+                  rankingTimeframe === 'ytd'
+                    ? 'bg-white text-indigo-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Crown className="w-3.5 h-3.5 text-amber-500" />
+                <span>YTD (Annual)</span>
+              </button>
             </div>
 
             {/* Search Input */}
@@ -2050,6 +2093,8 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
                   ? `Today's Daily Podium Champions · ${selectedDateIso}`
                   : rankingTimeframe === 'weekly'
                   ? `Weekly Podium Champions · ${weekRange.shortLabel} (${weekRange.label})`
+                  : rankingTimeframe === 'ytd'
+                  ? `Year-To-Date (YTD ${currentYearStr}) Overall Podium Grand Champions`
                   : `Month of ${selectedMonthLabel} · All-Time Podium Leaders`}
               </span>
             </span>
@@ -2119,10 +2164,12 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
                           ? 'Approved Today'
                           : rankingTimeframe === 'weekly'
                           ? 'Approved in Week'
+                          : rankingTimeframe === 'ytd'
+                          ? `Approved in ${currentYearStr} (YTD)`
                           : 'Approved in Month'}
                       </div>
                       <div className="mt-2 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-800">
-                        {champ2.attainmentPct}% of {champ2.timeframeGoal} Goal
+                        {champ2.attainmentPct}% of {champ2.timeframeGoal} {rankingTimeframe === 'ytd' ? 'Annual ' : ''}Goal
                       </div>
                     </div>
                   </div>
@@ -2196,10 +2243,12 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
                           ? 'Approved Today'
                           : rankingTimeframe === 'weekly'
                           ? 'Approved in Week'
+                          : rankingTimeframe === 'ytd'
+                          ? `Approved in ${currentYearStr} (YTD)`
                           : 'Approved in Month'}
                       </div>
                       <div className="mt-2 text-xs font-bold px-3 py-1 rounded-full bg-amber-400/30 text-amber-950 border border-amber-400/50">
-                        {champ1.attainmentPct}% of {champ1.timeframeGoal} Goal
+                        {champ1.attainmentPct}% of {champ1.timeframeGoal} {rankingTimeframe === 'ytd' ? 'Annual ' : ''}Goal
                       </div>
                     </div>
                   </div>
@@ -2270,10 +2319,12 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
                           ? 'Approved Today'
                           : rankingTimeframe === 'weekly'
                           ? 'Approved in Week'
+                          : rankingTimeframe === 'ytd'
+                          ? `Approved in ${currentYearStr} (YTD)`
                           : 'Approved in Month'}
                       </div>
                       <div className="mt-2 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-orange-200/80 text-orange-950">
-                        {champ3.attainmentPct}% of {champ3.timeframeGoal} Goal
+                        {champ3.attainmentPct}% of {champ3.timeframeGoal} {rankingTimeframe === 'ytd' ? 'Annual ' : ''}Goal
                       </div>
                     </div>
                   </div>
@@ -2322,6 +2373,11 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
                     <span>Approved Month Total</span>
                     <ArrowUpDown className="w-3 h-3" />
                   </button>
+                </th>
+                <th className="py-3 px-3 text-right">
+                  <span className="inline-flex items-center gap-1 text-indigo-950 font-bold">
+                    <span>YTD Approved</span>
+                  </span>
                 </th>
                 <th className="py-3 px-3 text-right">Monthly Goal</th>
                 <th className="py-3 px-3 text-right">Pending</th>
@@ -2430,6 +2486,10 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
 
                       <td className="py-3.5 px-3 text-right font-mono-tabular font-bold text-slate-900 text-base">
                         {staff.monthApprovedCount}
+                      </td>
+
+                      <td className="py-3.5 px-3 text-right font-mono-tabular font-bold text-indigo-950 text-base bg-indigo-50/30">
+                        {staff.yearApprovedCount}
                       </td>
 
                       <td
@@ -3013,7 +3073,7 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Daily & Weekly Ranking Report Modal */}
+      {/* Daily, Weekly, MTD & YTD Ranking Report Modal */}
       <RankingReportModal
         isOpen={isRankingReportOpen}
         onClose={() => setIsRankingReportOpen(false)}
@@ -3021,6 +3081,7 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
         selectedDateIso={selectedDateIso}
         selectedMonthKey={selectedMonthKey}
         selectedMonthLabel={selectedMonthLabel}
+        initialTab={reportModalTab}
       />
 
       {/* Select 3D Avatar Modal */}

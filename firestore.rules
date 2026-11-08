@@ -137,7 +137,7 @@ service cloud.firestore {
     }
 
     match /staff_members/{staffId} {
-      allow get: if isValidId(staffId) && existing().workspaceId == 'aurelia-office';
+      allow get: if isValidId(staffId) && (resource == null || existing().workspaceId == 'aurelia-office');
       allow list: if existing().workspaceId == 'aurelia-office';
       allow create: if isValidId(staffId) &&
         isValidStaffMember(incoming()) &&
@@ -154,11 +154,11 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['avatarColor']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['avatarId', 'avatarColor'])
         );
-      allow delete: if isValidId(staffId) && existing().workspaceId == 'aurelia-office';
+      allow delete: if isValidId(staffId) && (resource == null || existing().workspaceId == 'aurelia-office');
     }
 
     match /reward_entries/{entryId} {
-      allow get: if isValidId(entryId) && existing().workspaceId == 'aurelia-office';
+      allow get: if isValidId(entryId) && (resource == null || existing().workspaceId == 'aurelia-office');
       allow list: if existing().workspaceId == 'aurelia-office';
       allow create: if isValidId(entryId) &&
         isValidRewardEntry(incoming()) &&
@@ -186,8 +186,7 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(entryId) &&
-        existing().workspaceId == 'aurelia-office' &&
-        existing().status != 'approved';
+        (resource == null || (existing().workspaceId == 'aurelia-office' && existing().status != 'approved'));
     }
 
     match /active_sessions/{sessionId} {
@@ -205,7 +204,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['lastHeartbeat']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['loginIdentifier', 'signedInAt', 'lastHeartbeat'])
         );
-      allow delete: if isValidId(sessionId) && existing().workspaceId == 'aurelia-office';
+      allow delete: if isValidId(sessionId) && (resource == null || existing().workspaceId == 'aurelia-office');
     }
   }
 }

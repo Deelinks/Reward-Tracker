@@ -341,6 +341,7 @@ export async function ensureOfficeSeeded(): Promise<void> {
           staffName: staff.staffName.slice(0, 80),
           role: staff.role.slice(0, 80),
           avatarColor: staff.avatarColor.slice(0, 16),
+          avatarId: staff.avatarId || 'lion-king',
           monthlyGoal: Math.min(10000, Math.max(1, Math.round(staff.monthlyGoal))),
           dailyGoal: Math.min(1000, Math.max(1, Math.round(staff.dailyGoal))),
           workspaceId: WORKSPACE_ID
@@ -576,6 +577,7 @@ export async function createStaffMemberInDb(
     staffName: sanitizeText(staffName, 80),
     role: sanitizeText(role || 'Front Desk Associate', 80),
     avatarColor: color,
+    avatarId: 'concierge-pro',
     monthlyGoal: safeGoal,
     dailyGoal: safeDaily,
     workspaceId: WORKSPACE_ID

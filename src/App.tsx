@@ -55,13 +55,19 @@ import { AuthGatePage } from './components/AuthGatePage';
 import { CustomizableTelemetryChart } from './components/CustomizableTelemetryChart';
 import { AuthenticatedSession, EnrollerLeaderboard } from './components/EnrollerLeaderboard';
 import { PdfReportDrawer } from './components/PdfReportDrawer';
+import { Staff3DAvatar } from './components/Staff3DAvatar';
+import { RankingReportModal } from './components/RankingReportModal';
 import {
+  Award,
   Calendar,
   CheckCircle2,
   Clock,
+  Crown,
   FileDown,
+  FileSpreadsheet,
   LogOut,
   RefreshCw,
+  Sparkles,
   TrendingUp,
   Trophy
 } from 'lucide-react';
@@ -104,9 +110,7 @@ export default function App() {
     INITIAL_MANAGER_PASSWORD_HASH
   );
   const [session, setSession] = useState<AuthenticatedSession | null>(null);
-  const [workstationSessionId, setWorkstationSessionId] = useState<string>(
-    () => `SESS-${Date.now()}-${Math.floor(Math.random() * 10000)}`
-  );
+  const [workstationSessionId, setWorkstationSessionId] = useState<string>('');
   const [isSessionRegistered, setIsSessionRegistered] = useState<boolean>(false);
 
   // Synchronize initial month and date with current system time
@@ -116,6 +120,13 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isPdfDrawerOpen, setIsPdfDrawerOpen] = useState<boolean>(false);
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
+  const [isExecutiveReportOpen, setIsExecutiveReportOpen] = useState<boolean>(false);
+  const [executiveReportTab, setExecutiveReportTab] = useState<'daily' | 'weekly' | 'mtd' | 'ytd'>('mtd');
+
+  const handleOpenExecutiveReport = (tab: 'daily' | 'weekly' | 'mtd' | 'ytd') => {
+    setExecutiveReportTab(tab);
+    setIsExecutiveReportOpen(true);
+  };
 
   // Dynamically generated available months covering current year, system month, and any months with recorded entries
   const availableMonths = useMemo(() => {
@@ -274,6 +285,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     const idToRemove = workstationSessionId;
+    const wasRegistered = isSessionRegistered;
     setIsSessionRegistered(false);
     setSession(null);
     setWorkstationSessionId('');
@@ -282,7 +294,7 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    if (idToRemove) {
+    if (wasRegistered && idToRemove) {
       await removeActiveSessionInDb(idToRemove);
     }
   };
@@ -310,7 +322,7 @@ export default function App() {
         storedId = sessionStorage.getItem('kimono_active_session_id');
       } catch {}
       const sid = workstationSessionId || storedId;
-      if (sid) {
+      if (sid && (isSessionRegistered || storedId)) {
         removeActiveSessionInDb(sid).catch(() => {});
       }
       try {
@@ -325,7 +337,7 @@ export default function App() {
       window.removeEventListener('beforeunload', cleanUpSession);
       window.removeEventListener('pagehide', cleanUpSession);
     };
-  }, [workstationSessionId]);
+  }, [workstationSessionId, isSessionRegistered]);
 
   // Detect if the Manager remotely signed out this specific workstation's active session
   useEffect(() => {
@@ -349,10 +361,13 @@ export default function App() {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
         const idToRemove = workstationSessionId;
+        const wasRegistered = isSessionRegistered;
         setIsSessionRegistered(false);
         setSession(null);
         setWorkstationSessionId('');
-        removeActiveSessionInDb(idToRemove).catch(() => {});
+        if (wasRegistered && idToRemove) {
+          removeActiveSessionInDb(idToRemove).catch(() => {});
+        }
       }, IDLE_TIMEOUT_MS);
     };
 
@@ -743,6 +758,9 @@ export default function App() {
   };
 
   // Summary Metrics (Strictly Approved vs Pending)
+  const currentYearStr = selectedDateIso.slice(0, 4);
+
+  // Month-to-Date (MTD) Metrics
   const totalMonthApproved = staffRecords.reduce(
     (sum, s) =>
       sum +
@@ -751,7 +769,22 @@ export default function App() {
       ).length,
     0
   );
+  const totalMonthGoal = staffRecords.reduce((sum, s) => sum + s.monthlyGoal, 0);
+  const mtdAttainmentPct = Math.round((totalMonthApproved / (totalMonthGoal || 1)) * 100);
 
+  // Year-to-Date (YTD) Metrics
+  const totalYearApproved = staffRecords.reduce(
+    (sum, s) =>
+      sum +
+      s.entries.filter(
+        (e) => e.dateIso.startsWith(currentYearStr) && e.status === 'approved'
+      ).length,
+    0
+  );
+  const totalYearGoal = totalMonthGoal * 12;
+  const ytdAttainmentPct = Math.round((totalYearApproved / (totalYearGoal || 1)) * 100);
+
+  // Daily & Pending Metrics
   const totalDayApproved = staffRecords.reduce(
     (sum, s) =>
       sum +
@@ -766,26 +799,51 @@ export default function App() {
     0
   );
 
-  const rankedByMonth = [...staffRecords]
-    .map((s) => ({
-      ...s,
-      monthCount: s.entries.filter(
+  // Ranked by MTD (Month-To-Date)
+  const rankedByMtd = [...staffRecords]
+    .map((s) => {
+      const monthCount = s.entries.filter(
         (e) => e.dateIso.startsWith(selectedMonthKey) && e.status === 'approved'
-      ).length,
-      dayCount: s.entries.filter(
+      ).length;
+      const dayCount = s.entries.filter(
         (e) => e.dateIso === selectedDateIso && e.status === 'approved'
-      ).length
-    }))
+      ).length;
+      const attainmentPct = Math.round((monthCount / (s.monthlyGoal || 1)) * 100);
+      return {
+        ...s,
+        monthCount,
+        dayCount,
+        attainmentPct
+      };
+    })
     .sort((a, b) =>
       b.monthCount !== a.monthCount ? b.monthCount - a.monthCount : b.dayCount - a.dayCount
     );
 
-  const topLeader = rankedByMonth[0] || {
-    staffName: '—',
-    staffLoginId: '—',
-    monthCount: 0,
-    dayCount: 0
-  };
+  const topMtdLeader = rankedByMtd[0] || null;
+  const secondMtd = rankedByMtd[1] || null;
+  const thirdMtd = rankedByMtd[2] || null;
+
+  // Ranked by YTD (Year-To-Date)
+  const rankedByYtd = [...staffRecords]
+    .map((s) => {
+      const yearCount = s.entries.filter(
+        (e) => e.dateIso.startsWith(currentYearStr) && e.status === 'approved'
+      ).length;
+      const annualGoal = s.monthlyGoal * 12;
+      const attainmentPct = Math.round((yearCount / (annualGoal || 1)) * 100);
+      return {
+        ...s,
+        yearCount,
+        annualGoal,
+        attainmentPct
+      };
+    })
+    .sort((a, b) => b.yearCount - a.yearCount);
+
+  const topYtdLeader = rankedByYtd[0] || null;
+  const secondYtd = rankedByYtd[1] || null;
+  const thirdYtd = rankedByYtd[2] || null;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f8fafc] text-slate-900">
@@ -888,77 +946,334 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Simple, Easy-to-Read 4-Card Summary */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-              <span>#1 Approved Monthly Leader</span>
-              <Trophy className="w-4 h-4 text-amber-500" />
+        {/* 3D EXECUTIVE MTD & YTD OVERALL WINNERS & PERFORMANCE SHOWCASE */}
+        <section className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* 3D CARD 1: MTD (MONTH-TO-DATE) OVERALL WINNER & PERFORMANCE */}
+            <div
+              className="relative overflow-hidden rounded-3xl p-6 bg-gradient-to-br from-amber-50/90 via-white to-amber-100/40 border-2 border-amber-300 transition-all duration-300 hover:shadow-xl"
+              style={{
+                boxShadow: '0 12px 0 0 #b45309, 0 20px 30px rgba(180,83,9,0.18)'
+              }}
+            >
+              {/* Background ambient glow */}
+              <div className="absolute -top-12 -right-12 w-48 h-48 bg-amber-400/20 rounded-full blur-2xl pointer-events-none" />
+
+              <div className="relative flex flex-col justify-between h-full space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-amber-200/80 pb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black uppercase tracking-wider shadow-xs flex items-center gap-1">
+                      <Crown className="w-3.5 h-3.5 fill-slate-950 text-slate-950" />
+                      <span>MTD Overall Winner</span>
+                    </span>
+                    <span className="text-xs font-semibold text-amber-900">
+                      {currentMonthMeta.label}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenExecutiveReport('mtd')}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-950 bg-amber-200/70 hover:bg-amber-300 px-2.5 py-1 rounded-lg transition-colors cursor-pointer border border-amber-300 no-print"
+                  >
+                    <FileSpreadsheet className="w-3 h-3" />
+                    <span>MTD Report</span>
+                  </button>
+                </div>
+
+                {topMtdLeader ? (
+                  <div className="flex flex-col sm:flex-row items-center gap-5">
+                    <div className="shrink-0">
+                      <Staff3DAvatar
+                        avatarId={topMtdLeader.avatarId}
+                        avatarColor={topMtdLeader.avatarColor}
+                        staffName={topMtdLeader.staffName}
+                        size="xl"
+                        withRing={true}
+                        ringTier="gold"
+                      />
+                    </div>
+
+                    <div className="flex-1 text-center sm:text-left min-w-0">
+                      <div className="flex items-center justify-center sm:justify-start gap-2">
+                        <h3 className="text-xl font-black text-slate-950 truncate">
+                          {topMtdLeader.staffName}
+                        </h3>
+                        {session.role === 'manager' && (
+                          <span className="text-[11px] font-mono-tabular font-bold px-2 py-0.5 rounded bg-amber-200/80 text-amber-950">
+                            {topMtdLeader.staffLoginId}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-medium text-slate-600 mt-0.5">
+                        {topMtdLeader.role}
+                      </p>
+
+                      <div className="mt-3 flex items-baseline gap-2">
+                        <span className="text-4xl font-black font-mono-tabular text-amber-950 drop-shadow-xs">
+                          {topMtdLeader.monthCount}
+                        </span>
+                        <span className="text-xs font-bold text-amber-900 uppercase tracking-wider">
+                          Verified Rewards This Month
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-amber-950 mb-1">
+                          <span>Month Goal Progress</span>
+                          <span>
+                            {topMtdLeader.attainmentPct}% ({topMtdLeader.monthCount} / {topMtdLeader.monthlyGoal})
+                          </span>
+                        </div>
+                        <div className="w-full bg-amber-200/60 h-2.5 rounded-full overflow-hidden border border-amber-300">
+                          <div
+                            className="bg-gradient-to-r from-amber-500 to-amber-600 h-full rounded-full transition-all duration-500"
+                            style={{
+                              width: `${Math.min(100, Math.max(5, topMtdLeader.attainmentPct))}%`
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-6 text-center text-sm font-semibold text-slate-500">
+                    No approved entries recorded yet for {currentMonthMeta.label}
+                  </div>
+                )}
+
+                {/* MTD Runner Ups Strip */}
+                <div className="pt-3 border-t border-amber-200/60 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-3">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      Podium:
+                    </span>
+                    {secondMtd && (
+                      <span className="font-semibold text-slate-800 flex items-center gap-1">
+                        <span className="text-slate-400">🥈</span>
+                        <span>{secondMtd.staffName}:</span>
+                        <strong className="font-mono-tabular text-slate-900">
+                          {secondMtd.monthCount}
+                        </strong>
+                      </span>
+                    )}
+                    {thirdMtd && (
+                      <span className="font-semibold text-slate-800 flex items-center gap-1">
+                        <span className="text-orange-500">🥉</span>
+                        <span>{thirdMtd.staffName}:</span>
+                        <strong className="font-mono-tabular text-slate-900">
+                          {thirdMtd.monthCount}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+
+                  <span className="text-[11px] text-amber-900 font-mono-tabular font-bold">
+                    Team: {totalMonthApproved} verified
+                  </span>
+                </div>
+              </div>
             </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <span className="text-2xl font-bold text-slate-900">
-                {totalMonthApproved > 0 ? topLeader.staffName : 'No Approved Entries Yet'}
-              </span>
-              <span className="text-lg font-mono-tabular font-bold text-amber-700">
-                {topLeader.monthCount}
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500 font-mono-tabular">
-              {totalMonthApproved > 0
-                ? session.role === 'manager'
-                  ? `ID: ${topLeader.staffLoginId} · +${topLeader.dayCount} on ${selectedDateIso}`
-                  : `+${topLeader.dayCount} approved on ${selectedDateIso}`
-                : 'Cleared to 0 · Ready for new entries'}
+
+            {/* 3D CARD 2: YTD (YEAR-TO-DATE) OVERALL GRAND CHAMPION & ANNUAL PERFORMANCE */}
+            <div
+              className="relative overflow-hidden rounded-3xl p-6 bg-gradient-to-br from-indigo-50/90 via-white to-purple-100/40 border-2 border-indigo-300 transition-all duration-300 hover:shadow-xl"
+              style={{
+                boxShadow: '0 12px 0 0 #3730a3, 0 20px 30px rgba(55,48,163,0.18)'
+              }}
+            >
+              {/* Background ambient glow */}
+              <div className="absolute -top-12 -right-12 w-48 h-48 bg-indigo-400/20 rounded-full blur-2xl pointer-events-none" />
+
+              <div className="relative flex flex-col justify-between h-full space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-indigo-200/80 pb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-black uppercase tracking-wider shadow-xs flex items-center gap-1">
+                      <Trophy className="w-3.5 h-3.5 fill-white text-white" />
+                      <span>YTD Grand Champion</span>
+                    </span>
+                    <span className="text-xs font-semibold text-indigo-900">
+                      Year {currentYearStr} to Date
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenExecutiveReport('ytd')}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-950 bg-indigo-200/70 hover:bg-indigo-300 px-2.5 py-1 rounded-lg transition-colors cursor-pointer border border-indigo-300 no-print"
+                  >
+                    <FileSpreadsheet className="w-3 h-3" />
+                    <span>YTD Report</span>
+                  </button>
+                </div>
+
+                {topYtdLeader ? (
+                  <div className="flex flex-col sm:flex-row items-center gap-5">
+                    <div className="shrink-0">
+                      <Staff3DAvatar
+                        avatarId={topYtdLeader.avatarId}
+                        avatarColor={topYtdLeader.avatarColor}
+                        staffName={topYtdLeader.staffName}
+                        size="xl"
+                        withRing={true}
+                        ringTier="gold"
+                      />
+                    </div>
+
+                    <div className="flex-1 text-center sm:text-left min-w-0">
+                      <div className="flex items-center justify-center sm:justify-start gap-2">
+                        <h3 className="text-xl font-black text-slate-950 truncate">
+                          {topYtdLeader.staffName}
+                        </h3>
+                        {session.role === 'manager' && (
+                          <span className="text-[11px] font-mono-tabular font-bold px-2 py-0.5 rounded bg-indigo-200/80 text-indigo-950">
+                            {topYtdLeader.staffLoginId}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-medium text-slate-600 mt-0.5">
+                        {topYtdLeader.role}
+                      </p>
+
+                      <div className="mt-3 flex items-baseline gap-2">
+                        <span className="text-4xl font-black font-mono-tabular text-indigo-950 drop-shadow-xs">
+                          {topYtdLeader.yearCount}
+                        </span>
+                        <span className="text-xs font-bold text-indigo-900 uppercase tracking-wider">
+                          Verified Rewards in {currentYearStr} (YTD)
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-indigo-950 mb-1">
+                          <span>Annual Goal Pace</span>
+                          <span>
+                            {topYtdLeader.attainmentPct}% ({topYtdLeader.yearCount} / {topYtdLeader.annualGoal})
+                          </span>
+                        </div>
+                        <div className="w-full bg-indigo-200/60 h-2.5 rounded-full overflow-hidden border border-indigo-300">
+                          <div
+                            className="bg-gradient-to-r from-indigo-600 to-purple-600 h-full rounded-full transition-all duration-500"
+                            style={{
+                              width: `${Math.min(100, Math.max(5, topYtdLeader.attainmentPct))}%`
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-6 text-center text-sm font-semibold text-slate-500">
+                    No approved entries recorded yet for {currentYearStr}
+                  </div>
+                )}
+
+                {/* YTD Runner Ups Strip */}
+                <div className="pt-3 border-t border-indigo-200/60 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-3">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      Podium:
+                    </span>
+                    {secondYtd && (
+                      <span className="font-semibold text-slate-800 flex items-center gap-1">
+                        <span className="text-slate-400">🥈</span>
+                        <span>{secondYtd.staffName}:</span>
+                        <strong className="font-mono-tabular text-slate-900">
+                          {secondYtd.yearCount}
+                        </strong>
+                      </span>
+                    )}
+                    {thirdYtd && (
+                      <span className="font-semibold text-slate-800 flex items-center gap-1">
+                        <span className="text-orange-500">🥉</span>
+                        <span>{thirdYtd.staffName}:</span>
+                        <strong className="font-mono-tabular text-slate-900">
+                          {thirdYtd.yearCount}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+
+                  <span className="text-[11px] text-indigo-900 font-mono-tabular font-bold">
+                    Team: {totalYearApproved} verified
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-              <span>Approved in {currentMonthMeta.label}</span>
-              <TrendingUp className="w-4 h-4 text-indigo-600" />
+          {/* Quick Telemetry Ribbon: Today, Team MTD, Team YTD, and Pending Queue */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Approved on {selectedDateIso}
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-black font-mono-tabular text-slate-900">
+                    {totalDayApproved}
+                  </span>
+                  <span className="text-xs text-emerald-700 font-semibold">daily verified</span>
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <Calendar className="w-5 h-5" />
+              </div>
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-slate-900 font-mono-tabular">
-                {totalMonthApproved}
-              </span>
-              <span className="text-xs text-slate-500">verified rewards</span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              Across all {staffRecords.length} front desk staff
-            </div>
-          </div>
 
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-              <span>Approved on {selectedDateIso}</span>
-              <Calendar className="w-4 h-4 text-emerald-600" />
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Team MTD ({currentMonthMeta.label})
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-black font-mono-tabular text-amber-950">
+                    {totalMonthApproved}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    / {totalMonthGoal} ({mtdAttainmentPct}%)
+                  </span>
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700 border border-amber-200">
+                <TrendingUp className="w-5 h-5" />
+              </div>
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-slate-900 font-mono-tabular">
-                {totalDayApproved}
-              </span>
-              <span className="text-xs text-emerald-700 font-semibold">daily approved</span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              Verified for selected date
-            </div>
-          </div>
 
-          <div className="bg-white p-5 rounded-xl border border-amber-300 shadow-xs">
-            <div className="flex items-center justify-between text-xs text-amber-900 font-semibold">
-              <span>Awaiting Manager Approval</span>
-              <Clock className="w-4 h-4 text-amber-600" />
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Team YTD (Annual {currentYearStr})
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-black font-mono-tabular text-indigo-950">
+                    {totalYearApproved}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    / {totalYearGoal} ({ytdAttainmentPct}%)
+                  </span>
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200">
+                <Award className="w-5 h-5" />
+              </div>
             </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <span className="text-2xl font-bold text-amber-800 font-mono-tabular">
-                {totalPendingCount}
-              </span>
-              <span className="text-xs text-amber-800 font-medium">
-                Pending Review
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              Must be approved to count on leaderboard
+
+            <div className="bg-white p-4 rounded-xl border border-amber-300 shadow-xs flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+                  Awaiting Manager Approval
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-black font-mono-tabular text-amber-800">
+                    {totalPendingCount}
+                  </span>
+                  <span className="text-xs text-amber-700 font-medium">Pending Review</span>
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-100 text-amber-800 border border-amber-300">
+                <Clock className="w-5 h-5" />
+              </div>
             </div>
           </div>
         </section>
@@ -1034,6 +1349,17 @@ export default function App() {
           setNoticeBanner(`Downloaded Approved Leaderboard PDF (${filename}).`);
           setTimeout(() => setNoticeBanner(null), 5000);
         }}
+      />
+
+      {/* Executive Ranking Report Modal (Daily, Weekly, MTD, YTD) */}
+      <RankingReportModal
+        isOpen={isExecutiveReportOpen}
+        onClose={() => setIsExecutiveReportOpen(false)}
+        staffRecords={staffRecords}
+        selectedDateIso={selectedDateIso}
+        selectedMonthKey={selectedMonthKey}
+        selectedMonthLabel={currentMonthMeta.label}
+        initialTab={executiveReportTab}
       />
     </div>
   );
