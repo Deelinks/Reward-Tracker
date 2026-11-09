@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import {
@@ -109,9 +109,26 @@ export default function App() {
   const [managerPasswordHash, setManagerPasswordHash] = useState<string>(
     INITIAL_MANAGER_PASSWORD_HASH
   );
-  const [session, setSession] = useState<AuthenticatedSession | null>(null);
-  const [workstationSessionId, setWorkstationSessionId] = useState<string>('');
-  const [isSessionRegistered, setIsSessionRegistered] = useState<boolean>(false);
+  const [session, setSession] = useState<AuthenticatedSession | null>(() => {
+    try {
+      const saved = sessionStorage.getItem('kimono_auth_session');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return null;
+  });
+  const [workstationSessionId, setWorkstationSessionId] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('kimono_active_session_id') || '';
+    } catch {}
+    return '';
+  });
+  const [isSessionRegistered, setIsSessionRegistered] = useState<boolean>(() => {
+    try {
+      return Boolean(sessionStorage.getItem('kimono_auth_session') && sessionStorage.getItem('kimono_active_session_id'));
+    } catch {}
+    return false;
+  });
+  const sessionConfirmedInDbRef = useRef<boolean>(false);
 
   // Synchronize initial month and date with current system time
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>(() => getSystemMonthKey());
@@ -286,10 +303,12 @@ export default function App() {
   const handleSignOut = async () => {
     const idToRemove = workstationSessionId;
     const wasRegistered = isSessionRegistered;
+    sessionConfirmedInDbRef.current = false;
     setIsSessionRegistered(false);
     setSession(null);
     setWorkstationSessionId('');
     try {
+      sessionStorage.removeItem('kimono_auth_session');
       sessionStorage.removeItem('kimono_active_session_id');
     } catch {
       // Ignore storage errors
@@ -306,12 +325,41 @@ export default function App() {
     // Send immediate initial keep-alive pulse
     sendActiveSessionHeartbeatInDb(workstationSessionId).catch(() => {});
 
-    // Repeat pulse every 12 seconds
+    // Repeat pulse every 15 seconds
     const interval = setInterval(() => {
       sendActiveSessionHeartbeatInDb(workstationSessionId).catch(() => {});
-    }, 12000);
+    }, 15000);
 
-    return () => clearInterval(interval);
+    // Also pulse whenever user interacts or returns to the tab
+    let lastActivityPulse = Date.now();
+    const handleActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityPulse > 15000) {
+        lastActivityPulse = now;
+        sendActiveSessionHeartbeatInDb(workstationSessionId).catch(() => {});
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendActiveSessionHeartbeatInDb(workstationSessionId).catch(() => {});
+      }
+    };
+
+    window.addEventListener('focus', handleActivity);
+    window.addEventListener('mousemove', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    window.addEventListener('click', handleActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleActivity);
+      window.removeEventListener('mousemove', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('click', handleActivity);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [session, isSessionRegistered, workstationSessionId]);
 
   // Immediate cleanup when a user closes their tab, browser, or shuts down their workstation
@@ -327,6 +375,7 @@ export default function App() {
       }
       try {
         sessionStorage.removeItem('kimono_active_session_id');
+        sessionStorage.removeItem('kimono_auth_session');
       } catch {}
     };
 
@@ -339,36 +388,45 @@ export default function App() {
     };
   }, [workstationSessionId, isSessionRegistered]);
 
-  // Detect if the Manager remotely signed out this specific workstation's active session
+  // Detect if an admin on another workstation explicitly deleted this session
   useEffect(() => {
-    if (!session || !isSessionRegistered || !workstationSessionId) return;
-    const stillActive = activeSessions.some((s) => s.sessionId === workstationSessionId);
-    if (!stillActive) {
+    if (!session || !isSessionRegistered || !workstationSessionId) {
+      sessionConfirmedInDbRef.current = false;
+      return;
+    }
+
+    const existsInDb = rawActiveSessions.some((s) => s.sessionId === workstationSessionId);
+
+    if (existsInDb) {
+      sessionConfirmedInDbRef.current = true;
+    } else if (sessionConfirmedInDbRef.current && rawActiveSessions.length > 0) {
+      // Session was previously verified in the database, but was explicitly deleted remotely by an admin
+      sessionConfirmedInDbRef.current = false;
       setIsSessionRegistered(false);
       setSession(null);
       setWorkstationSessionId('');
+      try {
+        sessionStorage.removeItem('kimono_auth_session');
+        sessionStorage.removeItem('kimono_active_session_id');
+      } catch {}
+      setNoticeBanner('Your workstation was remotely signed out by the Manager.');
+      setTimeout(() => setNoticeBanner(null), 6000);
     }
-  }, [activeSessions, session, isSessionRegistered, workstationSessionId]);
+  }, [rawActiveSessions, session, isSessionRegistered, workstationSessionId]);
 
-  // Automatically return to the Auth page if the app is idle for 15 minutes
+  // Shift inactivity timeout: Managers NEVER auto-logout on idle. Staff get a generous 8-hour shift duration.
   useEffect(() => {
     if (!session) return;
+    if (session.role === 'manager') return; // Managers stay continuously logged in during their shift
 
-    const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
+    const SHIFT_TIMEOUT_MS = 8 * 60 * 60 * 1000; // 8 hours
     let idleTimer: ReturnType<typeof setTimeout>;
 
     const resetIdleTimer = () => {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        const idToRemove = workstationSessionId;
-        const wasRegistered = isSessionRegistered;
-        setIsSessionRegistered(false);
-        setSession(null);
-        setWorkstationSessionId('');
-        if (wasRegistered && idToRemove) {
-          removeActiveSessionInDb(idToRemove).catch(() => {});
-        }
-      }, IDLE_TIMEOUT_MS);
+        handleSignOut();
+      }, SHIFT_TIMEOUT_MS);
     };
 
     const activityEvents = [
@@ -388,7 +446,7 @@ export default function App() {
       clearTimeout(idleTimer);
       activityEvents.forEach((evt) => window.removeEventListener(evt, resetIdleTimer));
     };
-  }, [session, workstationSessionId]);
+  }, [session]);
 
   // Full-Screen Auth Gate: No user can access the app until authenticated
   if (!session) {
@@ -399,6 +457,12 @@ export default function App() {
         managerPasswordHash={managerPasswordHash}
         onAuthenticatedStaff={async (staff) => {
           const newSessionId = `SESS-${staff.id}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+          const staffSession: AuthenticatedSession = {
+            role: 'staff',
+            staffId: staff.id,
+            staffName: staff.staffName,
+            staffLoginId: staff.staffLoginId
+          };
           await registerActiveSessionInDb(
             newSessionId,
             'staff',
@@ -406,18 +470,19 @@ export default function App() {
             staff.staffName,
             staff.staffLoginId
           );
+          try {
+            sessionStorage.setItem('kimono_auth_session', JSON.stringify(staffSession));
+            sessionStorage.setItem('kimono_active_session_id', newSessionId);
+          } catch {}
+          sessionConfirmedInDbRef.current = true;
           setWorkstationSessionId(newSessionId);
-          setSession({
-            role: 'staff',
-            staffId: staff.id,
-            staffName: staff.staffName,
-            staffLoginId: staff.staffLoginId
-          });
+          setSession(staffSession);
           setIsSessionRegistered(true);
           return true;
         }}
         onAuthenticatedManager={async (email) => {
           const newSessionId = `SESS-MGR-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+          const managerSession: AuthenticatedSession = { role: 'manager', email };
           await registerActiveSessionInDb(
             newSessionId,
             'manager',
@@ -425,8 +490,13 @@ export default function App() {
             'Manager',
             'MANAGER'
           );
+          try {
+            sessionStorage.setItem('kimono_auth_session', JSON.stringify(managerSession));
+            sessionStorage.setItem('kimono_active_session_id', newSessionId);
+          } catch {}
+          sessionConfirmedInDbRef.current = true;
           setWorkstationSessionId(newSessionId);
-          setSession({ role: 'manager', email });
+          setSession(managerSession);
           setIsSessionRegistered(true);
           return true;
         }}

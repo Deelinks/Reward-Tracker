@@ -191,8 +191,8 @@ export interface FirestoreActiveSessionDoc {
   workspaceId: string;
 }
 
-// Session is considered genuinely online if a keep-alive pulse was received within 35 seconds
-export const ACTIVE_SESSION_TTL_MS = 35 * 1000;
+// Session is considered genuinely online if a keep-alive pulse was received within 3 minutes
+export const ACTIVE_SESSION_TTL_MS = 3 * 60 * 1000;
 
 export function isSessionActive(session: FirestoreActiveSessionDoc): boolean {
   if (!session.lastHeartbeat) return false;
@@ -260,14 +260,14 @@ export async function sendActiveSessionHeartbeatInDb(sessionId: string): Promise
   }
 }
 
-// Proactively purge stale / shut-down sessions from Firestore
+// Proactively purge old abandoned sessions from Firestore (only if inactive for over 4 hours)
 export async function purgeStaleSessionsInDb(
   sessions: FirestoreActiveSessionDoc[]
 ): Promise<void> {
   const now = Date.now();
   for (const s of sessions) {
-    // If lastHeartbeat is older than 45 seconds or missing, purge it from Firestore
-    if (!s.lastHeartbeat || now - s.lastHeartbeat > 45 * 1000) {
+    // Only purge if lastHeartbeat is older than 4 hours or completely missing
+    if (!s.lastHeartbeat || now - s.lastHeartbeat > 4 * 60 * 60 * 1000) {
       try {
         await deleteDoc(doc(db, 'active_sessions', s.sessionId));
       } catch {
