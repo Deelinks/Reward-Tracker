@@ -55,6 +55,7 @@ import { AuthGatePage } from './components/AuthGatePage';
 import { CustomizableTelemetryChart } from './components/CustomizableTelemetryChart';
 import { AuthenticatedSession, EnrollerLeaderboard } from './components/EnrollerLeaderboard';
 import { PdfReportDrawer } from './components/PdfReportDrawer';
+import { PdfReportMode } from './utils/pdfReportExporter';
 import { Staff3DAvatar } from './components/Staff3DAvatar';
 import { RankingReportModal } from './components/RankingReportModal';
 import {
@@ -136,9 +137,15 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isPdfDrawerOpen, setIsPdfDrawerOpen] = useState<boolean>(false);
+  const [pdfInitialMode, setPdfInitialMode] = useState<PdfReportMode>('leaderboard_and_ledger');
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
   const [isExecutiveReportOpen, setIsExecutiveReportOpen] = useState<boolean>(false);
   const [executiveReportTab, setExecutiveReportTab] = useState<'daily' | 'weekly' | 'mtd' | 'ytd'>('mtd');
+
+  const handleOpenPdfDrawer = (mode?: PdfReportMode) => {
+    setPdfInitialMode(mode || (session?.role === 'manager' ? 'leaderboard_and_ledger' : 'leaderboard_only'));
+    setIsPdfDrawerOpen(true);
+  };
 
   const handleOpenExecutiveReport = (tab: 'daily' | 'weekly' | 'mtd' | 'ytd') => {
     setExecutiveReportTab(tab);
@@ -973,11 +980,11 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setIsPdfDrawerOpen(true)}
+            onClick={() => handleOpenPdfDrawer()}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-500 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
             <FileDown className="w-3.5 h-3.5" />
-            <span>Export PDF</span>
+            <span>{session.role === 'manager' ? 'Export Audit PDF' : 'Export PDF'}</span>
           </button>
 
           <button
@@ -1378,6 +1385,9 @@ export default function App() {
           currentWorkstationSessionId={workstationSessionId}
           onForceSignOutSession={handleManagerForceSignOutUser}
           onUpdateStaffAvatar={handleUpdateStaffAvatar}
+          onOpenAdminPdfAudit={
+            session.role === 'manager' ? () => handleOpenPdfDrawer('ledger_only') : undefined
+          }
         />
 
         {/* Visual Bar & Daily Trend Chart */}
@@ -1397,10 +1407,12 @@ export default function App() {
           </span>
           <button
             type="button"
-            onClick={() => setIsPdfDrawerOpen(true)}
+            onClick={() => handleOpenPdfDrawer()}
             className="hover:text-slate-900 underline no-print cursor-pointer"
           >
-            Download Approved PDF Report
+            {session.role === 'manager'
+              ? 'Download Master Audit PDF Report (All Entries)'
+              : 'Download Approved PDF Report'}
           </button>
         </div>
       </footer>
@@ -1415,8 +1427,9 @@ export default function App() {
         includeStaffIds={session.role === 'manager'}
         viewerRole={session.role}
         currentStaffId={session.role === 'staff' ? session.staffId : undefined}
+        initialReportMode={pdfInitialMode}
         onExportComplete={(filename) => {
-          setNoticeBanner(`Downloaded Approved Leaderboard PDF (${filename}).`);
+          setNoticeBanner(`Downloaded PDF Report (${filename}).`);
           setTimeout(() => setNoticeBanner(null), 5000);
         }}
       />

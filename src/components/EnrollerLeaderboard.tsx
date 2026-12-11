@@ -19,6 +19,7 @@ import {
   ChevronUp,
   Clock,
   Crown,
+  FileDown,
   FileSpreadsheet,
   FileText,
   Hash,
@@ -100,6 +101,7 @@ interface EnrollerLeaderboardProps {
     avatarId: string,
     avatarColor?: string
   ) => Promise<{ success: boolean; error?: string }>;
+  onOpenAdminPdfAudit?: () => void;
 }
 
 type SortMode = 'monthTotal' | 'dayTotal' | 'pendingCount';
@@ -132,7 +134,8 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
   activeSessions,
   currentWorkstationSessionId,
   onForceSignOutSession,
-  onUpdateStaffAvatar
+  onUpdateStaffAvatar,
+  onOpenAdminPdfAudit
 }) => {
   // Manager Console Active Tab ('approvals' | 'recordReward' | 'manageStaff' | 'signedInUsers' | 'security')
   const [managerTab, setManagerTab] = useState<
@@ -1159,6 +1162,18 @@ export const EnrollerLeaderboard: React.FC<EnrollerLeaderboardProps> = ({
                     Change Manager Password
                   </button>
                 </div>
+
+                {onOpenAdminPdfAudit && (
+                  <button
+                    type="button"
+                    onClick={onOpenAdminPdfAudit}
+                    title="Download PDF of all reward numbers, reservation numbers, and staff entries"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg cursor-pointer transition-colors"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>All Entries PDF</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
